@@ -1,0 +1,82 @@
+[
+  {
+    "id": "OP-20260622-0001",
+    "claimId": "CLM-20260621-0001",
+    "action": "resolve_first",
+    "operator": "handler",
+    "note": "一审通过，赔付金额 800.00 低于阈值 5000.00，直接生效",
+    "createdAt": "2026-06-22T11:03:39+08:00"
+  },
+  {
+    "id": "OP-20260622-0002",
+    "claimId": "CLM-20260622-0004",
+    "action": "create",
+    "operator": "system",
+    "note": "赔付申请已创建",
+    "createdAt": "2026-06-22T11:12:52+08:00"
+  },
+  {
+    "id": "OP-20260622-0003",
+    "claimId": "CLM-20260622-0004",
+    "action": "resolve_first",
+    "operator": "handler",
+    "note": "一审通过，赔付金额 6000.00 达到阈值 5000.00，进入待二审",
+    "createdAt": "2026-06-22T11:13:05+08:00"
+  },
+  {
+    "id": "OP-20260622-0004",
+    "claimId": "CLM-20260622-0004",
+    "action": "review_approve",
+    "operator": "reviewer",
+    "note": "二审确认通过",
+    "createdAt": "2026-06-22T11:13:52+08:00"
+  },
+  {
+    "id": "OP-20260622-0005",
+    "claimId": "CLM-20260622-0005",
+    "action": "create",
+    "operator": "system",
+    "note": "赔付申请已创建",
+    "createdAt": "2026-06-22T11:14:41+08:00"
+  },
+  {
+    "id": "OP-20260622-0006",
+    "claimId": "CLM-20260622-0005",
+    "action": "resolve_first",
+    "operator": "handler",
+    "note": "一审通过，赔付金额 8000.00 达到阈值 5000.00，进入待二审",
+    "createdAt": "2026-06-22T11:14:57+08:00"
+  },
+  {
+    "id": "OP-20260622-0007",
+    "claimId": "CLM-20260622-0005",
+    "action": "review_reject",
+    "operator": "reviewer",
+    "note": "二审否决: Amount too high, insufficient evidence provided for 8000 claim",
+    "createdAt": "2026-06-22T11:15:17+08:00"
+  },
+  {
+    "id": "OP-20260622-0008",
+    "claimId": "CLM-20260622-0006",
+    "action": "create",
+    "operator": "system",
+    "note": "赔付申请已创建",
+    "createdAt": "2026-06-22T11:15:32+08:00"
+  },
+  {
+    "id": "OP-20260622-0009",
+    "claimId": "CLM-20260622-0006",
+    "action": "resolve_first",
+    "operator": "handler",
+    "note": "一审通过，赔付金额 7000.00 达到阈值 5000.00，进入待二审",
+    "createdAt": "2026-06-22T11:16:42+08:00"
+  },
+  {
+    "id": "OP-20260622-0010",
+    "claimId": "CLM-20260622-0006",
+    "action": "withdraw",
+    "operator": "handler",
+    "note": "一审处理人撤回，二审队列同步移除",
+    "createdAt": "2026-06-22T11:16:56+08:00"
+  }
+]

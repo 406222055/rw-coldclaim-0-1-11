@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -16,6 +17,8 @@ import (
 
 const listenAddr = "127.0.0.1:18176"
 
+const defaultThreshold = 5000.0
+
 var (
 	validEventTypes = map[string]bool{
 		"temperature":    true,
@@ -24,10 +27,11 @@ var (
 		"shortage":       true,
 	}
 	validStatuses = map[string]bool{
-		"pending":   true,
-		"approved":  true,
-		"rejected":  true,
-		"more_info": true,
+		"pending":        true,
+		"pending_review": true,
+		"approved":       true,
+		"rejected":       true,
+		"more_info":      true,
 	}
 )
 
@@ -47,6 +51,19 @@ type Claim struct {
 	UpdatedAt          string  `json:"updatedAt"`
 }
 
+type OperationRecord struct {
+	ID        string `json:"id"`
+	ClaimID   string `json:"claimId"`
+	Action    string `json:"action"`
+	Operator  string `json:"operator"`
+	Note      string `json:"note"`
+	CreatedAt string `json:"createdAt"`
+}
+
+type AppConfig struct {
+	Threshold float64 `json:"threshold"`
+}
+
 type createClaimRequest struct {
 	ShipmentNo         string  `json:"shipmentNo"`
 	StoreName          string  `json:"storeName"`
@@ -63,10 +80,27 @@ type resolveClaimRequest struct {
 	HandlerNote    string  `json:"handlerNote"`
 }
 
-type claimStore struct {
-	mu     sync.RWMutex
-	path   string
-	claims []Claim
+type reviewRequest struct {
+	Action     string `json:"action"`
+	RejectNote string `json:"rejectNote"`
+}
+
+type updateThresholdRequest struct {
+	Threshold float64 `json:"threshold"`
+}
+
+type appStore struct {
+	mu      sync.RWMutex
+	baseDir string
+
+	claims    []Claim
+	claimPath string
+
+	records    []OperationRecord
+	recordPath string
+
+	config     AppConfig
+	configPath string
 }
 
 func main() {
@@ -75,14 +109,17 @@ func main() {
 		log.Fatal(err)
 	}
 	baseDir := filepath.Dir(exePath)
-	store, err := newClaimStore(filepath.Join(baseDir, "data", "claims.json"))
+	dataDir := filepath.Join(baseDir, "data")
+
+	store, err := newAppStore(dataDir)
 	if err != nil {
 		log.Fatal(err)
 	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/claims", store.claimsHandler)
-	mux.HandleFunc("/api/claims/", store.claimHandler)
+	mux.HandleFunc("/api/claims/", store.claimDetailHandler)
+	mux.HandleFunc("/api/config/threshold", store.thresholdHandler)
 
 	frontendDir := filepath.Clean(filepath.Join(baseDir, "..", "frontend"))
 	mux.Handle("/", http.FileServer(http.Dir(frontendDir)))
@@ -91,36 +128,104 @@ func main() {
 	log.Fatal(http.ListenAndServe(listenAddr, loggingMiddleware(mux)))
 }
 
-func newClaimStore(path string) (*claimStore, error) {
-	store := &claimStore{path: path}
-	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+func newAppStore(dataDir string) (*appStore, error) {
+	if err := os.MkdirAll(dataDir, 0755); err != nil {
 		return nil, err
 	}
-	content, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		store.claims = seedClaims()
-		if err := store.saveLocked(); err != nil {
-			return nil, err
-		}
-		return store, nil
+	store := &appStore{
+		baseDir:    dataDir,
+		claimPath:  filepath.Join(dataDir, "claims.json"),
+		recordPath: filepath.Join(dataDir, "records.json"),
+		configPath: filepath.Join(dataDir, "config.json"),
 	}
-	if err != nil {
+
+	if err := store.loadClaims(); err != nil {
 		return nil, err
 	}
-	if len(strings.TrimSpace(string(content))) == 0 {
-		store.claims = seedClaims()
-		if err := store.saveLocked(); err != nil {
-			return nil, err
-		}
-		return store, nil
+	if err := store.loadRecords(); err != nil {
+		return nil, err
 	}
-	if err := json.Unmarshal(content, &store.claims); err != nil {
-		return nil, fmt.Errorf("read claims data: %w", err)
+	if err := store.loadConfig(); err != nil {
+		return nil, err
 	}
+
 	return store, nil
 }
 
-func (s *claimStore) claimsHandler(w http.ResponseWriter, r *http.Request) {
+func (s *appStore) loadClaims() error {
+	content, err := os.ReadFile(s.claimPath)
+	if errors.Is(err, os.ErrNotExist) || len(strings.TrimSpace(string(content))) == 0 {
+		s.claims = seedClaims()
+		return s.saveClaims()
+	}
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(content, &s.claims)
+}
+
+func (s *appStore) loadRecords() error {
+	content, err := os.ReadFile(s.recordPath)
+	if errors.Is(err, os.ErrNotExist) || len(strings.TrimSpace(string(content))) == 0 {
+		s.records = []OperationRecord{}
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(content, &s.records)
+}
+
+func (s *appStore) loadConfig() error {
+	content, err := os.ReadFile(s.configPath)
+	if errors.Is(err, os.ErrNotExist) || len(strings.TrimSpace(string(content))) == 0 {
+		s.config = AppConfig{Threshold: defaultThreshold}
+		return s.saveConfig()
+	}
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(content, &s.config)
+}
+
+func (s *appStore) saveClaims() error {
+	content, err := json.MarshalIndent(s.claims, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(s.claimPath, content, 0644)
+}
+
+func (s *appStore) saveRecords() error {
+	content, err := json.MarshalIndent(s.records, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(s.recordPath, content, 0644)
+}
+
+func (s *appStore) saveConfig() error {
+	content, err := json.MarshalIndent(s.config, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(s.configPath, content, 0644)
+}
+
+func (s *appStore) addRecord(claimID, action, operator, note string) {
+	now := time.Now().Format(time.RFC3339)
+	record := OperationRecord{
+		ID:        fmt.Sprintf("OP-%s-%04d", time.Now().Format("20060102"), len(s.records)+1),
+		ClaimID:   claimID,
+		Action:    action,
+		Operator:  operator,
+		Note:      note,
+		CreatedAt: now,
+	}
+	s.records = append(s.records, record)
+}
+
+func (s *appStore) claimsHandler(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
 		s.listClaims(w, r)
@@ -131,21 +236,47 @@ func (s *claimStore) claimsHandler(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *claimStore) claimHandler(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPatch {
-		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+func (s *appStore) claimDetailHandler(w http.ResponseWriter, r *http.Request) {
+	path := strings.TrimPrefix(r.URL.Path, "/api/claims/")
+	parts := strings.SplitN(path, "/", 2)
+
+	if len(parts) == 2 {
+		id := strings.TrimSpace(parts[0])
+		sub := parts[1]
+		if id == "" {
+			writeError(w, http.StatusNotFound, "claim not found")
+			return
+		}
+		switch sub {
+		case "review":
+			s.reviewClaim(w, r, id)
+			return
+		case "withdraw":
+			s.withdrawClaim(w, r, id)
+			return
+		case "records":
+			s.listRecords(w, r, id)
+			return
+		}
+		writeError(w, http.StatusNotFound, "not found")
 		return
 	}
-	id := strings.TrimPrefix(r.URL.Path, "/api/claims/")
-	id = strings.TrimSpace(id)
-	if id == "" || strings.Contains(id, "/") {
+
+	id := strings.TrimSpace(parts[0])
+	if id == "" {
 		writeError(w, http.StatusNotFound, "claim not found")
 		return
 	}
-	s.resolveClaim(w, r, id)
+
+	if r.Method == http.MethodPatch {
+		s.resolveClaim(w, r, id)
+		return
+	}
+
+	writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 }
 
-func (s *claimStore) listClaims(w http.ResponseWriter, r *http.Request) {
+func (s *appStore) listClaims(w http.ResponseWriter, r *http.Request) {
 	status := strings.TrimSpace(r.URL.Query().Get("status"))
 	eventType := strings.TrimSpace(r.URL.Query().Get("eventType"))
 	if status != "" && !validStatuses[status] {
@@ -176,7 +307,7 @@ func (s *claimStore) listClaims(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, result)
 }
 
-func (s *claimStore) createClaim(w http.ResponseWriter, r *http.Request) {
+func (s *appStore) createClaim(w http.ResponseWriter, r *http.Request) {
 	var req createClaimRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json body")
@@ -218,14 +349,16 @@ func (s *claimStore) createClaim(w http.ResponseWriter, r *http.Request) {
 		UpdatedAt:          now,
 	}
 	s.claims = append(s.claims, claim)
-	if err := s.saveLocked(); err != nil {
+	s.addRecord(claim.ID, "create", "system", "赔付申请已创建")
+	if err := s.saveClaims(); err != nil {
 		writeError(w, http.StatusInternalServerError, "save claim failed")
 		return
 	}
+	_ = s.saveRecords()
 	writeJSON(w, http.StatusCreated, claim)
 }
 
-func (s *claimStore) resolveClaim(w http.ResponseWriter, r *http.Request, id string) {
+func (s *appStore) resolveClaim(w http.ResponseWriter, r *http.Request, id string) {
 	var req resolveClaimRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json body")
@@ -245,18 +378,190 @@ func (s *claimStore) resolveClaim(w http.ResponseWriter, r *http.Request, id str
 		if s.claims[i].ID != id {
 			continue
 		}
-		s.claims[i].Status = req.Status
+		if s.claims[i].Status != "pending" {
+			writeError(w, http.StatusBadRequest, "only pending claims can be resolved")
+			return
+		}
+
+		finalStatus := req.Status
+		actionNote := ""
+
+		if req.Status == "approved" && req.ApprovedAmount >= s.config.Threshold {
+			finalStatus = "pending_review"
+			actionNote = fmt.Sprintf("一审通过，赔付金额 %.2f 达到阈值 %.2f，进入待二审", req.ApprovedAmount, s.config.Threshold)
+		} else if req.Status == "approved" {
+			actionNote = fmt.Sprintf("一审通过，赔付金额 %.2f 低于阈值 %.2f，直接生效", req.ApprovedAmount, s.config.Threshold)
+		} else if req.Status == "rejected" {
+			actionNote = "一审驳回"
+		} else {
+			actionNote = "一审要求补充资料"
+		}
+
+		s.claims[i].Status = finalStatus
 		s.claims[i].ApprovedAmount = req.ApprovedAmount
 		s.claims[i].HandlerNote = req.HandlerNote
 		s.claims[i].UpdatedAt = time.Now().Format(time.RFC3339)
-		if err := s.saveLocked(); err != nil {
+		s.addRecord(id, "resolve_first", "handler", actionNote)
+
+		if err := s.saveClaims(); err != nil {
 			writeError(w, http.StatusInternalServerError, "save claim failed")
 			return
 		}
+		_ = s.saveRecords()
 		writeJSON(w, http.StatusOK, s.claims[i])
 		return
 	}
 	writeError(w, http.StatusNotFound, "claim not found")
+}
+
+func (s *appStore) reviewClaim(w http.ResponseWriter, r *http.Request, id string) {
+	if r.Method != http.MethodPatch {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+
+	var req reviewRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json body")
+		return
+	}
+	req.Action = normalizeKey(req.Action)
+	req.RejectNote = strings.TrimSpace(req.RejectNote)
+
+	if req.Action != "approve" && req.Action != "reject" {
+		writeError(w, http.StatusBadRequest, "action must be approve or reject")
+		return
+	}
+	if req.Action == "reject" && req.RejectNote == "" {
+		writeError(w, http.StatusBadRequest, "reject note is required when rejecting")
+		return
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	for i := range s.claims {
+		if s.claims[i].ID != id {
+			continue
+		}
+		if s.claims[i].Status != "pending_review" {
+			writeError(w, http.StatusBadRequest, "only pending_review claims can be reviewed")
+			return
+		}
+
+		now := time.Now().Format(time.RFC3339)
+		if req.Action == "approve" {
+			s.claims[i].Status = "approved"
+			s.claims[i].UpdatedAt = now
+			s.addRecord(id, "review_approve", "reviewer", "二审确认通过")
+		} else {
+			s.claims[i].Status = "rejected"
+			s.claims[i].UpdatedAt = now
+			s.addRecord(id, "review_reject", "reviewer", fmt.Sprintf("二审否决: %s", req.RejectNote))
+		}
+
+		if err := s.saveClaims(); err != nil {
+			writeError(w, http.StatusInternalServerError, "save claim failed")
+			return
+		}
+		_ = s.saveRecords()
+		writeJSON(w, http.StatusOK, s.claims[i])
+		return
+	}
+	writeError(w, http.StatusNotFound, "claim not found")
+}
+
+func (s *appStore) withdrawClaim(w http.ResponseWriter, r *http.Request, id string) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	for i := range s.claims {
+		if s.claims[i].ID != id {
+			continue
+		}
+		if s.claims[i].Status != "pending_review" {
+			writeError(w, http.StatusBadRequest, "only pending_review claims can be withdrawn")
+			return
+		}
+
+		s.claims[i].Status = "pending"
+		s.claims[i].ApprovedAmount = 0
+		s.claims[i].HandlerNote = ""
+		s.claims[i].UpdatedAt = time.Now().Format(time.RFC3339)
+		s.addRecord(id, "withdraw", "handler", "一审处理人撤回，二审队列同步移除")
+
+		if err := s.saveClaims(); err != nil {
+			writeError(w, http.StatusInternalServerError, "save claim failed")
+			return
+		}
+		_ = s.saveRecords()
+		writeJSON(w, http.StatusOK, s.claims[i])
+		return
+	}
+	writeError(w, http.StatusNotFound, "claim not found")
+}
+
+func (s *appStore) listRecords(w http.ResponseWriter, r *http.Request, id string) {
+	if r.Method != http.MethodGet {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	var result []OperationRecord
+	for _, rec := range s.records {
+		if rec.ClaimID == id {
+			result = append(result, rec)
+		}
+	}
+	if result == nil {
+		result = []OperationRecord{}
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+func (s *appStore) thresholdHandler(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		s.mu.RLock()
+		defer s.mu.RUnlock()
+		writeJSON(w, http.StatusOK, s.config)
+
+	case http.MethodPut:
+		var req updateThresholdRequest
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "read body failed")
+			return
+		}
+		if err := json.Unmarshal(body, &req); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid json body")
+			return
+		}
+		if req.Threshold <= 0 {
+			writeError(w, http.StatusBadRequest, "threshold must be greater than 0")
+			return
+		}
+
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.config.Threshold = req.Threshold
+		if err := s.saveConfig(); err != nil {
+			writeError(w, http.StatusInternalServerError, "save config failed")
+			return
+		}
+		writeJSON(w, http.StatusOK, s.config)
+
+	default:
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+	}
 }
 
 func validateCreateRequest(req createClaimRequest) error {
@@ -285,7 +590,7 @@ func validateCreateRequest(req createClaimRequest) error {
 }
 
 func validateResolveRequest(req resolveClaimRequest) error {
-	if !validStatuses[req.Status] || req.Status == "pending" {
+	if !validStatuses[req.Status] || req.Status == "pending" || req.Status == "pending_review" {
 		return errors.New("status must be approved, rejected, or more_info")
 	}
 	if req.HandlerNote == "" || len(req.HandlerNote) > 300 {
@@ -301,14 +606,6 @@ func validateResolveRequest(req resolveClaimRequest) error {
 		return errors.New("approved amount must be 0 unless approved")
 	}
 	return nil
-}
-
-func (s *claimStore) saveLocked() error {
-	content, err := json.MarshalIndent(s.claims, "", "  ")
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(s.path, content, 0644)
 }
 
 func seedClaims() []Claim {
