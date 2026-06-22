@@ -78,5 +78,53 @@
     "operator": "handler",
     "note": "一审处理人撤回，二审队列同步移除",
     "createdAt": "2026-06-22T11:16:56+08:00"
+  },
+  {
+    "id": "OP-20260622-0011",
+    "claimId": "CLM-20260622-0007",
+    "action": "create",
+    "operator": "system",
+    "note": "赔付申请已创建",
+    "createdAt": "2026-06-22T11:33:09+08:00"
+  },
+  {
+    "id": "OP-20260622-0012",
+    "claimId": "CLM-20260622-0007",
+    "action": "resolve_first",
+    "operator": "handler",
+    "note": "一审通过，赔付金额 5000.00 未超过阈值 5000.00，直接生效",
+    "createdAt": "2026-06-22T11:33:09+08:00"
+  },
+  {
+    "id": "OP-20260622-0013",
+    "claimId": "CLM-20260622-0008",
+    "action": "create",
+    "operator": "system",
+    "note": "赔付申请已创建",
+    "createdAt": "2026-06-22T11:33:09+08:00"
+  },
+  {
+    "id": "OP-20260622-0014",
+    "claimId": "CLM-20260622-0008",
+    "action": "resolve_first",
+    "operator": "handler",
+    "note": "一审通过，赔付金额 4500.00 未超过阈值 5000.00，直接生效",
+    "createdAt": "2026-06-22T11:33:09+08:00"
+  },
+  {
+    "id": "OP-20260622-0015",
+    "claimId": "CLM-20260622-0009",
+    "action": "create",
+    "operator": "system",
+    "note": "赔付申请已创建",
+    "createdAt": "2026-06-22T11:33:10+08:00"
+  },
+  {
+    "id": "OP-20260622-0016",
+    "claimId": "CLM-20260622-0009",
+    "action": "resolve_first",
+    "operator": "handler",
+    "note": "一审通过，赔付金额 5500.00 超过阈值 5000.00，进入待二审",
+    "createdAt": "2026-06-22T11:33:10+08:00"
   }
 ]

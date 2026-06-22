@@ -386,11 +386,11 @@ func (s *appStore) resolveClaim(w http.ResponseWriter, r *http.Request, id strin
 		finalStatus := req.Status
 		actionNote := ""
 
-		if req.Status == "approved" && req.ApprovedAmount >= s.config.Threshold {
+		if req.Status == "approved" && req.ApprovedAmount > s.config.Threshold {
 			finalStatus = "pending_review"
-			actionNote = fmt.Sprintf("一审通过，赔付金额 %.2f 达到阈值 %.2f，进入待二审", req.ApprovedAmount, s.config.Threshold)
+			actionNote = fmt.Sprintf("一审通过，赔付金额 %.2f 超过阈值 %.2f，进入待二审", req.ApprovedAmount, s.config.Threshold)
 		} else if req.Status == "approved" {
-			actionNote = fmt.Sprintf("一审通过，赔付金额 %.2f 低于阈值 %.2f，直接生效", req.ApprovedAmount, s.config.Threshold)
+			actionNote = fmt.Sprintf("一审通过，赔付金额 %.2f 未超过阈值 %.2f，直接生效", req.ApprovedAmount, s.config.Threshold)
 		} else if req.Status == "rejected" {
 			actionNote = "一审驳回"
 		} else {

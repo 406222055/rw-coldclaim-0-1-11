@@ -88,5 +88,50 @@
     "handlerNote": "",
     "createdAt": "2026-06-22T11:15:32+08:00",
     "updatedAt": "2026-06-22T11:16:56+08:00"
+  },
+  {
+    "id": "CLM-20260622-0007",
+    "shipmentNo": "SHIP-EQ-5000",
+    "storeName": "EqTest",
+    "contactName": "T1",
+    "eventType": "temperature",
+    "temperatureCelsius": 10,
+    "requestedAmount": 5000,
+    "description": "Case amount equals threshold.",
+    "status": "approved",
+    "approvedAmount": 5000,
+    "handlerNote": "amount exactly equals threshold",
+    "createdAt": "2026-06-22T11:33:09+08:00",
+    "updatedAt": "2026-06-22T11:33:09+08:00"
+  },
+  {
+    "id": "CLM-20260622-0008",
+    "shipmentNo": "SHIP-LT-4500",
+    "storeName": "LtTest",
+    "contactName": "T2",
+    "eventType": "delay",
+    "temperatureCelsius": 4,
+    "requestedAmount": 4500,
+    "description": "Case amount below threshold.",
+    "status": "approved",
+    "approvedAmount": 4500,
+    "handlerNote": "below threshold",
+    "createdAt": "2026-06-22T11:33:09+08:00",
+    "updatedAt": "2026-06-22T11:33:09+08:00"
+  },
+  {
+    "id": "CLM-20260622-0009",
+    "shipmentNo": "SHIP-GT-5500",
+    "storeName": "GtTest",
+    "contactName": "T3",
+    "eventType": "package_damage",
+    "temperatureCelsius": 3,
+    "requestedAmount": 5500,
+    "description": "Case amount above threshold.",
+    "status": "pending_review",
+    "approvedAmount": 5500,
+    "handlerNote": "above threshold goes to review",
+    "createdAt": "2026-06-22T11:33:10+08:00",
+    "updatedAt": "2026-06-22T11:33:10+08:00"
   }
 ]
